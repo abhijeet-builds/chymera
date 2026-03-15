@@ -161,7 +161,7 @@ router.post("/vision", upload.single("image"), async (req, res) => {
 
     const answer = response.choices[0].message.content;
 
-    return res.json({ response: answer, model: "llama-3.2-11b-vision-preview" });
+    return res.json({ response: answer, model: "meta-llama/llama-4-scout-17b-16e-instruct"});
   } catch (error) {
     console.error("Vision error:", error.message);
     return res.status(500).json({
