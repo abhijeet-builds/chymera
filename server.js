@@ -1,0 +1,33 @@
+require('dotenv').config();
+const express = require('express');
+const cors = require('cors');
+const chatRouter = require('./routes/chat');
+
+const app = express();
+const PORT = process.env.PORT || 8080;
+
+// Middleware
+app.use(cors());
+app.use(express.json());
+
+// Routes
+app.use('/chat', chatRouter);
+
+// Health check
+app.get('/', (req, res) => {
+    res.json({
+        status: 'running',
+        message: 'AI Assistant API is live',
+        endpoints: {
+            chat: 'POST /chat',
+            health: 'GET /'
+        }
+    });
+});
+
+// Start server
+app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+    console.log(`Health check: http://localhost:${PORT}`);
+    console.log(`Chat endpoint: http://localhost:${PORT}/chat`);
+});
