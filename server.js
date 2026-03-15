@@ -31,3 +31,11 @@ app.listen(PORT, () => {
     console.log(`Health check: http://localhost:${PORT}`);
     console.log(`Chat endpoint: http://localhost:${PORT}/chat`);
 });
+
+app.use(cors({
+  origin: [
+    'http://localhost:3000',
+    'https://nexmindai.vercel.app'
+  ],
+  methods: ['GET', 'POST'],
+}));

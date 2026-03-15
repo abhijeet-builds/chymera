@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const Groq = require("groq-sdk");
+const multer = require("multer");
 const { tavily } = require("@tavily/core");
 const { MemoryClient } = require("mem0ai");
 const { classifyQuery } = require("../utils/classifier");
@@ -8,6 +9,7 @@ const { classifyQuery } = require("../utils/classifier");
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const tavilyClient = tavily({ apiKey: process.env.TAVILY_API_KEY });
 const memory = new MemoryClient({ apiKey: process.env.MEM0_API_KEY });
+const upload = multer();
 
 // Model selection based on task
 function getModel(type) {
@@ -116,6 +118,52 @@ When answering:
     });
   } catch (error) {
     console.error("Error:", error.message);
+    return res.status(500).json({
+      error: "Something went wrong",
+      details: error.message,
+    });
+  }
+});
+
+router.post("/vision", upload.single("image"), async (req, res) => {
+  try {
+    const { message } = req.body;
+
+    if (!message) {
+      return res.status(400).json({ error: "Message is required" });
+    }
+
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ error: "Image is required" });
+    }
+
+    const imageBase64 = req.file.buffer.toString("base64");
+
+    const response = await groq.chat.completions.create({
+      model: "llama-3.2-11b-vision-preview",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: message },
+            {
+              type: "image_url",
+              image_url: {
+                url: `data:image/jpeg;base64,${imageBase64}`,
+              },
+            },
+          ],
+        },
+      ],
+      max_tokens: 2048,
+      temperature: 0.7,
+    });
+
+    const answer = response.choices[0].message.content;
+
+    return res.json({ response: answer, model: "llama-3.2-11b-vision-preview" });
+  } catch (error) {
+    console.error("Vision error:", error.message);
     return res.status(500).json({
       error: "Something went wrong",
       details: error.message,
