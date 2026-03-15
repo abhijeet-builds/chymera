@@ -24,7 +24,12 @@ function getModel(type) {
 }
 router.post("/", async (req, res) => {
   try {
-    const { message, userId = "abhijeet", history = [] } = req.body;
+    const { message, userId = "abhijeet" } = req.body;
+    const history = Array.isArray(req.body.history)
+      ? req.body.history
+      : req.body.history
+        ? JSON.parse(req.body.history)
+        : [];
 
     if (!message) {
       return res.status(400).json({ error: "Message required" });
@@ -128,7 +133,8 @@ Think step by step. Give production quality answers.
 
 router.post("/vision", upload.single("image"), async (req, res) => {
   try {
-    const { message = "Analyze this image", history = [] } = req.body;
+    const { message = "Analyze this image" } = req.body;
+    const history = req.body.history ? JSON.parse(req.body.history) : [];
     if (!req.file || !req.file.buffer) {
       return res.status(400).json({ error: "Image is required" });
     }
