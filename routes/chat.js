@@ -27,107 +27,102 @@ router.post("/", async (req, res) => {
     const { message, userId = "abhijeet", history = [] } = req.body;
 
     if (!message) {
-      return res.status(400).json({ error: "Message is required" });
+      return res.status(400).json({ error: "Message required" });
     }
 
-    // Step 1 — Classify the query
     const queryType = classifyQuery(message);
-    console.log(`Query type: ${queryType}`);
 
-    // Step 2 — Recall memory
+    // Memory recall
     let memoryContext = "";
     try {
-      const memories = await memory.search(message, {
-        user_id: userId,
-        limit: 3,
-      });
+      const memories = await memory.search(message, { user_id: userId, limit: 3 });
       if (memories.length > 0) {
         memoryContext = memories.map((m) => m.memory).join("\n");
-        console.log("Memory recalled:", memoryContext);
       }
     } catch (err) {
       console.log("Memory recall skipped:", err.message);
     }
 
-    // Step 3 — Web search if needed
+    // Web search
     let searchContext = "";
     if (queryType === "search") {
       try {
-        const results = await tavilyClient.search(message, {
-          maxResults: 3,
-        });
+        const results = await tavilyClient.search(message, { maxResults: 3 });
         searchContext = results.results
           .map((r) => `${r.title}: ${r.content}`)
           .join("\n\n");
-        console.log("Search completed");
       } catch (err) {
         console.log("Search skipped:", err.message);
       }
     }
 
-    // Step 4 — Build system prompt
     const systemPrompt = `
-You are an intelligent AI assistant with expertise in software 
-engineering, system design, and full stack development.
-
-${memoryContext ? `What you remember about the user:\n${memoryContext}` : ""}
-${searchContext ? `Current web search results:\n${searchContext}` : ""}
-
-When answering:
-- Think step by step
-- Give production quality answers
-- Be concise but complete
-- For code: always explain what it does
+You are NexMind, an intelligent AI assistant with expertise in
+software engineering, system design, and full stack development.
+${memoryContext ? `\nWhat you remember about the user:\n${memoryContext}` : ""}
+${searchContext ? `\nCurrent web search results:\n${searchContext}` : ""}
+Think step by step. Give production quality answers.
         `.trim();
 
-    // Step 5 — Call Groq
     const model = getModel(queryType);
-    console.log(`Using model: ${model}`);
 
-    const messages = [
-      { role: "system", content: systemPrompt },
-      ...history.slice(-6).map((m) => ({
-        role: m.role === "user" ? "user" : "assistant",
-        content: m.content,
-      })),
-      { role: "user", content: message },
-    ];
+    // Streaming setup
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
 
-    const response = await groq.chat.completions.create({
+    const stream = await groq.chat.completions.create({
       model,
-      messages,
+      messages: [
+        { role: "system", content: systemPrompt },
+        ...history.slice(-6).map((m) => ({
+          role: m.role === "user" ? "user" : "assistant",
+          content: m.content,
+        })),
+        { role: "user", content: message },
+      ],
       max_tokens: 2048,
       temperature: 0.7,
+      stream: true,
     });
 
-    const answer = response.choices[0].message.content;
+    let fullResponse = "";
 
-    // Step 6 — Save to memory
+    for await (const chunk of stream) {
+      const token = chunk.choices[0]?.delta?.content || "";
+      if (token) {
+        fullResponse += token;
+        res.write(`data: ${JSON.stringify({ token })}\n\n`);
+      }
+    }
+
+    res.write(
+      `data: ${JSON.stringify({
+        done: true,
+        model,
+        queryType,
+        searchUsed: queryType === "search",
+      })}\n\n`,
+    );
+    res.end();
+
+    // Save to memory after full response
     try {
       await memory.add(
         [
           { role: "user", content: message },
-          { role: "assistant", content: answer },
+          { role: "assistant", content: fullResponse },
         ],
         { user_id: userId },
       );
     } catch (err) {
       console.log("Memory save skipped:", err.message);
     }
-
-    // Step 7 — Return response
-    return res.json({
-      response: answer,
-      model: model,
-      queryType: queryType,
-      searchUsed: queryType === "search",
-    });
   } catch (error) {
     console.error("Error:", error.message);
-    return res.status(500).json({
-      error: "Something went wrong",
-      details: error.message,
-    });
+    res.write(`data: ${JSON.stringify({ error: error.message })}\n\n`);
+    res.end();
   }
 });
 
