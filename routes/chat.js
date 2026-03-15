@@ -24,7 +24,7 @@ function getModel(type) {
 }
 router.post("/", async (req, res) => {
   try {
-    const { message, userId = "abhijeet" } = req.body;
+    const { message, userId = "abhijeet", history = [] } = req.body;
 
     if (!message) {
       return res.status(400).json({ error: "Message is required" });
@@ -84,12 +84,18 @@ When answering:
     const model = getModel(queryType);
     console.log(`Using model: ${model}`);
 
+    const messages = [
+      { role: "system", content: systemPrompt },
+      ...history.slice(-6).map((m) => ({
+        role: m.role === "user" ? "user" : "assistant",
+        content: m.content,
+      })),
+      { role: "user", content: message },
+    ];
+
     const response = await groq.chat.completions.create({
       model,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: message },
-      ],
+      messages,
       max_tokens: 2048,
       temperature: 0.7,
     });
@@ -127,45 +133,64 @@ When answering:
 
 router.post("/vision", upload.single("image"), async (req, res) => {
   try {
-    const { message } = req.body;
-
-    if (!message) {
-      return res.status(400).json({ error: "Message is required" });
-    }
-
+    const { message = "Analyze this image", history = [] } = req.body;
     if (!req.file || !req.file.buffer) {
       return res.status(400).json({ error: "Image is required" });
     }
-
     const imageBase64 = req.file.buffer.toString("base64");
+    const mimeType = req.file.mimetype;
+
+    // Build history messages (text only — vision models
+    // only accept images in the latest message)
+    const historyMessages = history.slice(-6).map((m) => ({
+      role: m.role === "user" ? "user" : "assistant",
+      content: typeof m.content === "string" ? m.content : "shared an image",
+    }));
 
     const response = await groq.chat.completions.create({
       model: "meta-llama/llama-4-scout-17b-16e-instruct",
       messages: [
         {
+          role: "system",
+          content: `You are an expert software engineer.
+When given an image:
+- If it contains CODE -> extract, explain, find bugs, suggest fixes
+- If it contains an ERROR -> diagnose and give the exact fix
+- If it contains a UI -> describe layout and suggest improvements
+- If it contains a DIAGRAM -> explain what it represents
+Be technically precise. Never just describe visually.`,
+        },
+        // inject previous conversation context
+        ...historyMessages,
+        // current message with image
+        {
           role: "user",
           content: [
-            { type: "text", text: message },
+            {
+              type: "text",
+              text: message,
+            },
             {
               type: "image_url",
               image_url: {
-                url: `data:image/jpeg;base64,${imageBase64}`,
+                url: `data:${mimeType};base64,${imageBase64}`,
               },
             },
           ],
         },
       ],
       max_tokens: 2048,
-      temperature: 0.7,
+      temperature: 0.3,
     });
 
-    const answer = response.choices[0].message.content;
-
-    return res.json({ response: answer, model: "meta-llama/llama-4-scout-17b-16e-instruct"});
+    return res.json({
+      response: response.choices[0].message.content,
+      model: "meta-llama/llama-4-scout-17b-16e-instruct",
+    });
   } catch (error) {
     console.error("Vision error:", error.message);
     return res.status(500).json({
-      error: "Something went wrong",
+      error: "Vision failed",
       details: error.message,
     });
   }
