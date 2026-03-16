@@ -2,16 +2,25 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const chatRouter = require('./routes/chat');
+const authRouter = require('./routes/auth.routes');
+const requireAuth = require('./middleware/auth.middleware');
 
 const app = express();
 const PORT = process.env.PORT || 8080;
 
 // Middleware
-app.use(cors());
+app.use(cors({
+  origin: [
+    'http://localhost:3000',
+    'https://nexmindai.vercel.app'
+  ],
+  methods: ['GET', 'POST'],
+}));
 app.use(express.json());
 
 // Routes
-app.use('/chat', chatRouter);
+app.use('/auth', authRouter);           // public — login / signup
+app.use('/chat', requireAuth, chatRouter); // protected — requires JWT
 
 // Health check
 app.get('/', (req, res) => {
@@ -31,11 +40,4 @@ app.listen(PORT, () => {
     console.log(`Health check: http://localhost:${PORT}`);
     console.log(`Chat endpoint: http://localhost:${PORT}/chat`);
 });
-
-app.use(cors({
-  origin: [
-    'http://localhost:3000',
-    'https://nexmindai.vercel.app'
-  ],
-  methods: ['GET', 'POST'],
-}));
+
