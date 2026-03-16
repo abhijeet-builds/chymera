@@ -11,6 +11,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@langchain/core": "^1.1.32",
     "@langchain/textsplitters": "^1.0.1",
     "@supabase/supabase-js": "^2.99.2",
     "@tavily/core": "^0.7.2",
