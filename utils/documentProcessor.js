@@ -1,4 +1,4 @@
-const pdfParse = require('pdf-parse/lib/pdf-parse.js');
+const pdfParse = require('pdf-parse');
 const { RecursiveCharacterTextSplitter } = require('@langchain/textsplitters');
 
 /**
@@ -10,7 +10,9 @@ const { RecursiveCharacterTextSplitter } = require('@langchain/textsplitters');
  */
 async function processDocument(fileBuffer) {
   // 1. Extract raw text from the PDF buffer
-  const pdfData = await pdfParse(fileBuffer);
+  // Safely handle the weird export wrapper of pdf-parse
+  const parseFunction = typeof pdfParse === 'function' ? pdfParse : pdfParse.default;
+  const pdfData = await parseFunction(fileBuffer);
 
   if (!pdfData.text || !pdfData.text.trim()) {
     throw new Error('PDF contains no extractable text');
