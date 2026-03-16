@@ -160,6 +160,38 @@ router.post("/title", async (req, res) => {
   }
 });
 
+router.post("/generate-file", async (req, res) => {
+  try {
+    const { prompt, fileType, fileName } = req.body;
+
+    const response = await groq.chat.completions.create({
+      model: "llama-3.3-70b-versatile",
+      messages: [
+        {
+          role: "system",
+          content: `You are a file generator. Generate ${fileType} file content based on the user request. Return ONLY the raw file content — no explanations, no markdown code blocks, no preamble. Just the pure file content ready to save.`,
+        },
+        {
+          role: "user",
+          content: prompt,
+        },
+      ],
+      max_tokens: 8192,
+      temperature: 0.3,
+    });
+
+    const content = response.choices[0].message.content;
+
+    return res.json({
+      content,
+      fileName: fileName || `nexmind-output.${fileType}`,
+      fileType,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 router.post("/vision", upload.single("image"), async (req, res) => {
   try {
     const { message = "Analyze this image" } = req.body;
