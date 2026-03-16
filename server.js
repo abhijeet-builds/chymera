@@ -3,6 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const chatRouter = require('./routes/chat');
 const authRouter = require('./routes/auth.routes');
+const uploadRouter = require('./routes/upload.routes');
 const requireAuth = require('./middleware/auth.middleware');
 
 const app = express();
@@ -19,8 +20,9 @@ app.use(cors({
 app.use(express.json());
 
 // Routes
-app.use('/auth', authRouter);           // public — login / signup
+app.use('/auth', authRouter);              // public — login / signup
 app.use('/chat', requireAuth, chatRouter); // protected — requires JWT
+app.use('/upload', requireAuth, uploadRouter); // protected — PDF upload
 
 // Health check
 app.get('/', (req, res) => {

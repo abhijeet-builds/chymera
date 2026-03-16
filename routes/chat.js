@@ -25,7 +25,7 @@ function getModel(type) {
 }
 router.post("/", async (req, res) => {
   try {
-    const { message, userId = "abhijeet" } = req.body;
+    const { message, userId = "abhijeet", documentContext } = req.body;
     const history = Array.isArray(req.body.history)
       ? req.body.history
       : req.body.history
@@ -62,11 +62,18 @@ router.post("/", async (req, res) => {
       }
     }
 
+    // Build document context string from uploaded PDF chunks
+    let docContextStr = "";
+    if (documentContext && Array.isArray(documentContext.chunks) && documentContext.chunks.length > 0) {
+      docContextStr = `\nDocument context from "${documentContext.fileName || 'uploaded PDF'}":\n${documentContext.chunks.join("\n---\n")}`;
+    }
+
     const systemPrompt = `
 You are NexMind, an intelligent AI assistant with expertise in
 software engineering, system design, and full stack development.
 ${memoryContext ? `\nWhat you remember about the user:\n${memoryContext}` : ""}
 ${searchContext ? `\nCurrent web search results:\n${searchContext}` : ""}
+${docContextStr ? `\nUse the following document context to answer the user's query:${docContextStr}` : ""}
 Think step by step. Give production quality answers.
         `.trim();
 
