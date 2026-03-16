@@ -132,6 +132,34 @@ Think step by step. Give production quality answers.
   }
 });
 
+router.post("/title", async (req, res) => {
+  try {
+    const { message } = req.body;
+
+    const response = await groq.chat.completions.create({
+      model: "llama-3.3-70b-versatile",
+      messages: [
+        {
+          role: "system",
+          content:
+            "Generate a short chat title (max 5 words) from the user message. Return ONLY the title, nothing else. No quotes, no punctuation at end.",
+        },
+        {
+          role: "user",
+          content: message,
+        },
+      ],
+      max_tokens: 20,
+      temperature: 0.3,
+    });
+
+    const title = response.choices[0].message.content.trim();
+    return res.json({ title });
+  } catch (error) {
+    return res.status(500).json({ title: "New conversation" });
+  }
+});
+
 router.post("/vision", upload.single("image"), async (req, res) => {
   try {
     const { message = "Analyze this image" } = req.body;
