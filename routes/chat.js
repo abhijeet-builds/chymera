@@ -38,15 +38,17 @@ router.post("/", async (req, res) => {
 
     const queryType = classifyQuery(message);
 
-    // Memory recall
+    // Memory recall — skip when analyzing an uploaded document
     let memoryContext = "";
-    try {
-      const memories = await memory.search(message, { user_id: userId, limit: 3 });
-      if (memories.length > 0) {
-        memoryContext = memories.map((m) => m.memory).join("\n");
+    if (!documentContext) {
+      try {
+        const memories = await memory.search(message, { user_id: userId, limit: 3 });
+        if (memories.length > 0) {
+          memoryContext = memories.map((m) => m.memory).join("\n");
+        }
+      } catch (err) {
+        console.log("Memory recall skipped:", err.message);
       }
-    } catch (err) {
-      console.log("Memory recall skipped:", err.message);
     }
 
     // Web search
