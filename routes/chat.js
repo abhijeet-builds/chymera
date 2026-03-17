@@ -104,17 +104,52 @@ router.post("/", async (req, res) => {
     }
 
     // ── Pass 1: Call Groq with tools enabled (non-streaming) ──
-    const initialResponse = await groq.chat.completions.create({
-      model,
-      messages,
-      tools: toolsConfig,
-      tool_choice: "auto",
-      max_tokens: 2048,
-      temperature: 0.7,
-    });
-
-    const assistantMessage = initialResponse.choices[0].message;
+    // Wrapped in try/catch to handle Llama 3's tokenization glitch where it
+    // generates mixed text + function tags that Groq can't parse (tool_use_failed).
+    let assistantMessage;
     let toolsUsed = false;
+
+    try {
+      const initialResponse = await groq.chat.completions.create({
+        model,
+        messages,
+        tools: toolsConfig,
+        tool_choice: "auto",
+        max_tokens: 2048,
+        temperature: 0.7,
+      });
+      assistantMessage = initialResponse.choices[0].message;
+    } catch (toolErr) {
+      // Groq returns 400 with code "tool_use_failed" when Llama generates
+      // both text content AND function tags in the same response.
+      if (toolErr.status === 400 && toolErr.error?.error?.code === "tool_use_failed") {
+        console.log("[Tools] Groq tool_use_failed — falling back to non-tool response");
+
+        // Extract the partial text from failed_generation if available
+        const fallbackText = toolErr.error?.error?.failed_generation || "";
+
+        // Strip the raw <function=...> tags that Llama injected
+        const cleanedText = fallbackText.replace(/<function=[\s\S]*?<\/function>/g, "").trim();
+
+        if (cleanedText) {
+          // Use the cleaned partial response
+          assistantMessage = { role: "assistant", content: cleanedText };
+        } else {
+          // No usable text — retry without tools entirely
+          console.log("[Tools] No usable text in failed_generation — retrying without tools");
+          const retryResponse = await groq.chat.completions.create({
+            model,
+            messages,
+            max_tokens: 2048,
+            temperature: 0.7,
+          });
+          assistantMessage = retryResponse.choices[0].message;
+        }
+      } else {
+        // Not a tool error — rethrow
+        throw toolErr;
+      }
+    }
 
     // ── Requirement 2 & 3: Tool execution loop + Memory Jogger ──
     if (assistantMessage.tool_calls && assistantMessage.tool_calls.length > 0) {
