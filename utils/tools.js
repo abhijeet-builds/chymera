@@ -65,9 +65,9 @@ const toolsConfig = [
   {
     type: "function",
     function: {
-      name: "searchWikipedia",
+      name: "search_wikipedia",
       description:
-        "Look up a Wikipedia article and return its summary. Use this when the user asks about a concept, person, event, or topic that Wikipedia would cover.",
+        "Search Wikipedia for a specific topic, concept, or person to get a factual summary.",
       parameters: {
         type: "object",
         properties: {
@@ -83,9 +83,9 @@ const toolsConfig = [
   {
     type: "function",
     function: {
-      name: "readGitHubRepo",
+      name: "read_github_repo",
       description:
-        "Read a file from a public GitHub repository. Defaults to README.md. Use this when the user asks about a specific GitHub repo or wants to see its contents.",
+        "Read the contents of a file from a public GitHub repository.",
       parameters: {
         type: "object",
         properties: {
@@ -110,8 +110,8 @@ const toolsConfig = [
 
 // Map function names → implementations for the execution loop
 const toolExecutors = {
-  searchWikipedia: async (args) => searchWikipedia(args.query),
-  readGitHubRepo: async (args) =>
+  search_wikipedia: async (args) => searchWikipedia(args.query),
+  read_github_repo: async (args) =>
     readGitHubRepo(args.owner, args.repo, args.path),
 };
 
