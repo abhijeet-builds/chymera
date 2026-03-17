@@ -85,7 +85,7 @@ const toolsConfig = [
     function: {
       name: "read_github_repo",
       description:
-        "Read the contents of a file from a public GitHub repository.",
+        "Read the contents of a file from a public GitHub repository. IMPORTANT: Summarize the output using Markdown headings, bullet points, and your Golden Rule.",
       parameters: {
         type: "object",
         properties: {
