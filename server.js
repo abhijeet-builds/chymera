@@ -13,8 +13,9 @@ const PORT = process.env.PORT || 8080;
 app.use(cors({
   origin: [
     'http://localhost:3000',
-    'https://nexmindai.vercel.app'
+    'https://paraai.netlify.app'
   ],
+  credentials: true,
   methods: ['GET', 'POST'],
 }));
 app.use(express.json({ limit: '50mb' }));

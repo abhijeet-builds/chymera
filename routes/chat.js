@@ -9,9 +9,6 @@ const { MemoryClient } = require("mem0ai");
 const { classifyQuery } = require("../utils/classifier");
 const { toolsConfig, toolExecutors } = require("../utils/tools");
 
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-const tavilyClient = tavily({ apiKey: process.env.TAVILY_API_KEY });
-const memory = new MemoryClient({ apiKey: process.env.MEM0_API_KEY });
 const upload = multer();
 
 // Model selection based on task
@@ -27,6 +24,14 @@ function getModel(type) {
 }
 
 router.post("/", async (req, res) => {
+  console.log("Checking Env:", { hasGroq: !!process.env.GROQ_API_KEY, nodeEnv: process.env.NODE_ENV });
+  
+  // Lazy Initialization of Clients
+  let groq, tavilyClient, memory;
+  try { if (process.env.GROQ_API_KEY) groq = new Groq({ apiKey: process.env.GROQ_API_KEY }); } catch (e) {}
+  try { if (process.env.TAVILY_API_KEY) tavilyClient = tavily({ apiKey: process.env.TAVILY_API_KEY }); } catch (e) {}
+  try { if (process.env.MEM0_API_KEY) memory = new MemoryClient({ apiKey: process.env.MEM0_API_KEY }); } catch (e) {}
+
   try {
     const { message, userId = "abhijeet", documentContext, modelId = 'llama-3.3-70b-versatile', imageBase64 } = req.body;
     const history = Array.isArray(req.body.history)
@@ -43,7 +48,7 @@ router.post("/", async (req, res) => {
 
     // Memory recall — skip when analyzing an uploaded document
     let memoryContext = "";
-    if (!documentContext) {
+    if (!documentContext && memory) {
       try {
         const memories = await memory.search(message, { user_id: userId, limit: 3 });
         if (memories.length > 0) {
@@ -56,7 +61,7 @@ router.post("/", async (req, res) => {
 
     // Web search
     let searchContext = "";
-    if (queryType === "search") {
+    if (queryType === "search" && tavilyClient) {
       try {
         const results = await tavilyClient.search(message, { maxResults: 3 });
         searchContext = results.results
@@ -251,8 +256,9 @@ router.post("/", async (req, res) => {
     res.end();
 
     // Save to memory after full response
-    try {
-      await memory.add(
+    if (memory) {
+      try {
+        await memory.add(
         [
           { role: "user", content: finalUserMessage },
           { role: "assistant", content: finalResponseText },
@@ -262,6 +268,8 @@ router.post("/", async (req, res) => {
     } catch (err) {
       console.log("Memory save skipped:", err.message);
     }
+  } // Close if (memory) block
+
   } catch (error) {
     console.error("Error:", error.message);
 
@@ -282,6 +290,10 @@ router.post("/", async (req, res) => {
 router.post("/title", async (req, res) => {
   try {
     const { message } = req.body;
+    
+    let groq;
+    try { if (process.env.GROQ_API_KEY) groq = new Groq({ apiKey: process.env.GROQ_API_KEY }); } catch (e) {}
+    if (!groq) return res.status(500).json({ error: "Groq API isn't configured on the server." });
 
     const response = await groq.chat.completions.create({
       model: "llama-3.3-70b-versatile",
