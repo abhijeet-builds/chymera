@@ -76,7 +76,6 @@ router.post("/", async (req, res) => {
     const dynamicContext = [
       memoryContext ? `\nBackground context about this user (DO NOT treat these as active requests — they are only for personalization):\n${memoryContext}` : "",
       searchContext ? `\nCurrent web search results:\n${searchContext}` : "",
-      docContextStr ? `\nUse the following document context to answer the user's query:${docContextStr}` : "",
       "\nYou have access to the following tools:",
       "- search_wikipedia: Use this when the user asks about ANY topic, concept, person, technology, or event that would benefit from a factual lookup. If you're unsure, USE the tool rather than guessing.",
       "- read_github_repo: Use this when the user mentions a GitHub repository or asks to see code/README from a repo.",
@@ -89,13 +88,19 @@ router.post("/", async (req, res) => {
 
     // ── Requirement 1: Unbreakable system prompt injection ──
     // System prompt is ALWAYS at index 0, guaranteed.
+    // If a PDF is attached, inject it directly into the user's message payload
+    // so the LLM doesn't ignore it as "background context".
+    const finalUserMessage = docContextStr 
+      ? `[ATTACHED DOCUMENT: ${documentContext.fileName || 'PDF'}]\n${documentContext.chunks.join("\n")}\n\nUser Question: ${message}`
+      : message;
+
     const messages = [
       { role: "system", content: systemPrompt },
       ...history.slice(-6).map((m) => ({
         role: m.role === "user" ? "user" : "assistant",
         content: m.content,
       })),
-      { role: "user", content: message },
+      { role: "user", content: finalUserMessage },
     ];
 
     // Safety check: ensure system message is always first
