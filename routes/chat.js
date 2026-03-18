@@ -28,7 +28,7 @@ function getModel(type) {
 
 router.post("/", async (req, res) => {
   try {
-    const { message, userId = "abhijeet", documentContext, modelId = 'llama-3.3-70b-versatile' } = req.body;
+    const { message, userId = "abhijeet", documentContext, modelId = 'llama-3.3-70b-versatile', imageBase64 } = req.body;
     const history = Array.isArray(req.body.history)
       ? req.body.history
       : req.body.history
@@ -124,8 +124,25 @@ router.post("/", async (req, res) => {
 
       const chat = geminiModel.startChat({ history: geminiHistory });
       
+      let userMessageParts = [];
+      if (imageBase64) {
+        try {
+          const [mimeInfo, base64Data] = imageBase64.split(",");
+          const mimeType = mimeInfo.replace("data:", "").replace(";base64", "");
+          userMessageParts.push({
+            inlineData: {
+              data: base64Data,
+              mimeType: mimeType
+            }
+          });
+        } catch (e) {
+          console.error("Error parsing Base64 Image:", e.message);
+        }
+      }
+      userMessageParts.push({ text: finalUserMessage });
+
       try {
-        const result = await chat.sendMessage(finalUserMessage);
+        const result = await chat.sendMessage(userMessageParts);
         finalResponseText = result.response.text();
       } catch (geminiErr) {
         if (geminiErr.status === 429 || (geminiErr.message && geminiErr.message.includes('429'))) {
