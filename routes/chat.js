@@ -107,6 +107,11 @@ router.post("/", async (req, res) => {
       messages.unshift({ role: "system", content: systemPrompt });
     }
 
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
+
     // ── LLM Multi-Provider Router ──
     let finalResponseText = "";
     let toolsUsed = false;
@@ -142,77 +147,109 @@ router.post("/", async (req, res) => {
       userMessageParts.push({ text: finalUserMessage });
 
       try {
-        const result = await chat.sendMessage(userMessageParts);
-        finalResponseText = result.response.text();
+        const resultStream = await chat.sendMessageStream(userMessageParts);
+        for await (const chunk of resultStream.stream) {
+          const chunkText = chunk.text();
+          finalResponseText += chunkText;
+          res.write(`data: ${JSON.stringify({ content: chunkText })}\n\n`);
+        }
       } catch (geminiErr) {
         if (geminiErr.status === 429 || (geminiErr.message && geminiErr.message.includes('429'))) {
-          return res.status(429).json({ error: `Rate limit reached for ${modelId}. Please select a different model from the dropdown.` });
+          res.write(`data: ${JSON.stringify({ error: "Rate limit reached for " + modelId, done: true })}\n\n`);
+          return res.end();
         }
         throw geminiErr;
       }
     } else {
-      // ── Groq Flow (Llama/Qwen) with Tools ──
+      // ── Groq Flow (Llama/Qwen) with Tools streaming ──
       try {
-        const initialResponse = await groq.chat.completions.create({
+        const stream = await groq.chat.completions.create({
           model: modelId,
           messages,
           tools: toolsConfig,
           tool_choice: "auto",
           max_tokens: 2048,
           temperature: 0.7,
+          stream: true,
         });
         
-        let assistantMessage = initialResponse.choices[0].message;
+        let toolCalls = [];
 
-        if (assistantMessage.tool_calls && assistantMessage.tool_calls.length > 0) {
-          toolsUsed = true;
-          messages.push(assistantMessage);
+        for await (const chunk of stream) {
+          const delta = chunk.choices[0]?.delta || {};
+          
+          if (delta.content) {
+            finalResponseText += delta.content;
+            res.write(`data: ${JSON.stringify({ content: delta.content })}\n\n`);
+          }
+          
+          if (delta.tool_calls) {
+            toolsUsed = true;
+            for (const tcDelta of delta.tool_calls) {
+              const idx = tcDelta.index;
+              if (!toolCalls[idx]) {
+                toolCalls[idx] = { id: tcDelta.id, type: "function", function: { name: "", arguments: "" } };
+              }
+              if (tcDelta.id) toolCalls[idx].id = tcDelta.id;
+              if (tcDelta.function?.name) toolCalls[idx].function.name += tcDelta.function.name;
+              if (tcDelta.function?.arguments) toolCalls[idx].function.arguments += tcDelta.function.arguments;
+            }
+          }
+        }
 
-          for (const toolCall of assistantMessage.tool_calls) {
-            const fnName = toolCall.function.name;
+        // Aggregate complete tool calls
+        if (toolCalls.length > 0) {
+          messages.push({ role: "assistant", tool_calls: toolCalls });
+
+          for (const tc of toolCalls) {
+            if (!tc.id || !tc.function || !tc.function.name) continue;
+            const fnName = tc.function.name;
             let args = {};
-            try { args = JSON.parse(toolCall.function.arguments); } catch (e) {}
+            try { args = JSON.parse(tc.function.arguments); } catch (e) {}
 
             let toolOutput = `Tool "${fnName}" is not available.`;
             if (toolExecutors[fnName]) {
               try { toolOutput = await toolExecutors[fnName](args); } 
               catch (err) { toolOutput = `Tool "${fnName}" failed: ${err.message}`; }
             }
-            messages.push({ role: "tool", tool_call_id: toolCall.id, content: (typeof toolOutput === "string" ? toolOutput : JSON.stringify(toolOutput)) });
+            messages.push({ role: "tool", tool_call_id: tc.id, content: (typeof toolOutput === "string" ? toolOutput : JSON.stringify(toolOutput)) });
           }
 
           // Second Groq pass with tool results
-          const finalResult = await groq.chat.completions.create({
+          const finalStream = await groq.chat.completions.create({
             model: modelId,
             messages,
             max_tokens: 2048,
             temperature: 0.7,
+            stream: true,
           });
-          finalResponseText = finalResult.choices[0]?.message?.content || "";
-        } else {
-          finalResponseText = assistantMessage.content || "";
+
+          for await (const chunk of finalStream) {
+            const delta = chunk.choices[0]?.delta || {};
+            if (delta.content) {
+              finalResponseText += delta.content;
+              res.write(`data: ${JSON.stringify({ content: delta.content })}\n\n`);
+            }
+          }
         }
       } catch (groqErr) {
         if (groqErr.status === 429 || (groqErr.message && groqErr.message.includes('429')) || (groqErr.message && groqErr.message.includes('Rate limit reached'))) {
-          return res.status(429).json({ error: `Rate limit reached for ${modelId}. Please select a different model from the dropdown.` });
+          res.write(`data: ${JSON.stringify({ error: "Rate limit reached for " + modelId, done: true })}\n\n`);
+          return res.end();
         }
         throw groqErr;
       }
     }
 
-    // ── Standardized JSON Output ──
-    res.json({
-      reply: finalResponseText,
-      modelUsed: modelId,
-      queryType,
-      toolsUsed
-    });
+    // ── Terminate SSE Output ──
+    res.write(`data: ${JSON.stringify({ done: true, modelUsed: modelId, queryType, toolsUsed })}\n\n`);
+    res.end();
 
     // Save to memory after full response
     try {
       await memory.add(
         [
-          { role: "user", content: message },
+          { role: "user", content: finalUserMessage },
           { role: "assistant", content: finalResponseText },
         ],
         { user_id: userId },
@@ -223,12 +260,17 @@ router.post("/", async (req, res) => {
   } catch (error) {
     console.error("Error:", error.message);
 
-    // Map custom rate limits gracefully
-    if (error.status === 429 || (error.message && error.message.includes('429'))) {
-      return res.status(429).json({ error: `Rate limit reached. Please select a different model.` });
+    if (!res.headersSent) {
+       // Only standard HTTP format if headers are not flushed yet
+       if (error.status === 429 || (error.message && error.message.includes('429'))) {
+         return res.status(429).json({ error: `Rate limit reached. Please select a different model.` });
+       }
+       return res.status(500).json({ error: error.message });
+    } else {
+       // If SSE is hot, stream the error out inside the JSON payload
+       res.write(`data: ${JSON.stringify({ error: error.message || "An unexpected error occurred", done: true })}\n\n`);
+       res.end();
     }
-
-    res.status(500).json({ error: error.message });
   }
 });
 
