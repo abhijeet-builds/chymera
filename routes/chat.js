@@ -122,10 +122,15 @@ router.post("/", async (req, res) => {
       const geminiModel = genAI.getGenerativeModel({ model: modelId, systemInstruction: systemPrompt });
 
       // Transform OpenAI history to Gemini format
-      const geminiHistory = history.slice(-6).map((m) => ({
+      let geminiHistory = history.slice(-6).map((m) => ({
         role: m.role === "user" ? "user" : "model",
         parts: [{ text: m.content }],
       }));
+
+      // Gemini strictly requires the history array to start with the 'user' role
+      if (geminiHistory.length > 0 && geminiHistory[0].role !== 'user') {
+        geminiHistory.shift();
+      }
 
       const chat = geminiModel.startChat({ history: geminiHistory });
       
