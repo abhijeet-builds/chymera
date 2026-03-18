@@ -2,6 +2,7 @@ const baseSystemPrompt = require('../utils/systemPrompt');
 const express = require("express");
 const router = express.Router();
 const Groq = require("groq-sdk");
+const { GoogleGenerativeAI } = require("@google/generative-ai");
 const multer = require("multer");
 const { tavily } = require("@tavily/core");
 const { MemoryClient } = require("mem0ai");
@@ -27,7 +28,7 @@ function getModel(type) {
 
 router.post("/", async (req, res) => {
   try {
-    const { message, userId = "abhijeet", documentContext } = req.body;
+    const { message, userId = "abhijeet", documentContext, modelId = 'llama-3.3-70b-versatile' } = req.body;
     const history = Array.isArray(req.body.history)
       ? req.body.history
       : req.body.history
@@ -106,171 +107,96 @@ router.post("/", async (req, res) => {
       messages.unshift({ role: "system", content: systemPrompt });
     }
 
-    // ── Pass 1: Call Groq with tools enabled (non-streaming) ──
-    // Wrapped in try/catch to handle Llama 3's tokenization glitch where it
-    // generates mixed text + function tags that Groq can't parse (tool_use_failed).
-    let assistantMessage;
+    // ── LLM Multi-Provider Router ──
+    let finalResponseText = "";
     let toolsUsed = false;
 
-    try {
-      const initialResponse = await groq.chat.completions.create({
-        model,
-        messages,
-        tools: toolsConfig,
-        tool_choice: "auto",
-        max_tokens: 2048,
-        temperature: 0.7,
-      });
-      assistantMessage = initialResponse.choices[0].message;
-    } catch (toolErr) {
-      // Groq returns 400 with code "tool_use_failed" when Llama generates
-      // both text content AND function tags in the same response.
-      if (toolErr.status === 400 && toolErr.error?.error?.code === "tool_use_failed") {
-        console.log("[Tools] Groq tool_use_failed — falling back to non-tool response");
+    if (modelId.startsWith("gemini")) {
+      // ── Google Generative AI (Gemini) Flow ──
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+      const geminiModel = genAI.getGenerativeModel({ model: modelId, systemInstruction: systemPrompt });
 
-        // Extract the partial text from failed_generation if available
-        const fallbackText = toolErr.error?.error?.failed_generation || "";
+      // Transform OpenAI history to Gemini format
+      const geminiHistory = history.slice(-6).map((m) => ({
+        role: m.role === "user" ? "user" : "model",
+        parts: [{ text: m.content }],
+      }));
 
-        // Strip the raw <function=...> tags that Llama injected
-        const cleanedText = fallbackText.replace(/<function=[\s\S]*?<\/function>/g, "").trim();
+      const chat = geminiModel.startChat({ history: geminiHistory });
+      
+      try {
+        const result = await chat.sendMessage(finalUserMessage);
+        finalResponseText = result.response.text();
+      } catch (geminiErr) {
+        if (geminiErr.status === 429 || (geminiErr.message && geminiErr.message.includes('429'))) {
+          return res.status(429).json({ error: `Rate limit reached for ${modelId}. Please select a different model from the dropdown.` });
+        }
+        throw geminiErr;
+      }
+    } else {
+      // ── Groq Flow (Llama/Qwen) with Tools ──
+      try {
+        const initialResponse = await groq.chat.completions.create({
+          model: modelId,
+          messages,
+          tools: toolsConfig,
+          tool_choice: "auto",
+          max_tokens: 2048,
+          temperature: 0.7,
+        });
+        
+        let assistantMessage = initialResponse.choices[0].message;
 
-        if (cleanedText) {
-          // Use the cleaned partial response
-          assistantMessage = { role: "assistant", content: cleanedText };
-        } else {
-          // No usable text — retry without tools entirely
-          console.log("[Tools] No usable text in failed_generation — retrying without tools");
-          const retryResponse = await groq.chat.completions.create({
-            model,
+        if (assistantMessage.tool_calls && assistantMessage.tool_calls.length > 0) {
+          toolsUsed = true;
+          messages.push(assistantMessage);
+
+          for (const toolCall of assistantMessage.tool_calls) {
+            const fnName = toolCall.function.name;
+            let args = {};
+            try { args = JSON.parse(toolCall.function.arguments); } catch (e) {}
+
+            let toolOutput = `Tool "${fnName}" is not available.`;
+            if (toolExecutors[fnName]) {
+              try { toolOutput = await toolExecutors[fnName](args); } 
+              catch (err) { toolOutput = `Tool "${fnName}" failed: ${err.message}`; }
+            }
+            messages.push({ role: "tool", tool_call_id: toolCall.id, content: (typeof toolOutput === "string" ? toolOutput : JSON.stringify(toolOutput)) });
+          }
+
+          // Second Groq pass with tool results
+          const finalResult = await groq.chat.completions.create({
+            model: modelId,
             messages,
             max_tokens: 2048,
             temperature: 0.7,
           });
-          assistantMessage = retryResponse.choices[0].message;
+          finalResponseText = finalResult.choices[0]?.message?.content || "";
+        } else {
+          finalResponseText = assistantMessage.content || "";
         }
-      } else if (toolErr.status === 429 || (toolErr.message && toolErr.message.includes('429')) || (toolErr.message && toolErr.message.includes('Rate limit reached'))) {
-        console.log("[Tools] Groq rate limit hit during initial reasoning pass");
-        
-        let resetTime = "a few minutes";
-        const match = toolErr.message.match(/try again in ([\w\.]+)/);
-        if (match) resetTime = match[1];
-
-        res.setHeader("Content-Type", "text/event-stream");
-        res.status(200);
-        res.write(`data: ${JSON.stringify({ 
-          error: "rate_limit_exceeded", 
-          usage: { remainingRequests: "0", limitRequests: "0", resetRequests: resetTime } 
-        })}\n\n`);
-        return res.end();
-      } else {
-        // Not a tool error — rethrow
-        throw toolErr;
+      } catch (groqErr) {
+        if (groqErr.status === 429 || (groqErr.message && groqErr.message.includes('429')) || (groqErr.message && groqErr.message.includes('Rate limit reached'))) {
+          return res.status(429).json({ error: `Rate limit reached for ${modelId}. Please select a different model from the dropdown.` });
+        }
+        throw groqErr;
       }
     }
 
-    // ── Requirement 2 & 3: Tool execution loop + Memory Jogger ──
-    if (assistantMessage.tool_calls && assistantMessage.tool_calls.length > 0) {
-      toolsUsed = true;
-      console.log(`[Tools] LLM requested ${assistantMessage.tool_calls.length} tool(s)`);
-
-      // Push the assistant's tool-call message to the array
-      messages.push(assistantMessage);
-
-      // Memory Jogger — forces the LLM to remember its formatting rules
-      // after digesting large tool outputs (Context Washout Fix)
-      const memoryJogger = "\n\n[SYSTEM REMINDER: You must format this data using your Formatting Toolkit (Headings, bolding, bullet points). Use the 3-layer approach if explaining a concept. End your response with the Golden Rule. Never dump raw data — always synthesize and structure it for the reader.]";
-
-      // Execute each tool and append results with memory jogger
-      for (const toolCall of assistantMessage.tool_calls) {
-        const fnName = toolCall.function.name;
-        let args = {};
-        try {
-          args = JSON.parse(toolCall.function.arguments);
-        } catch (e) {
-          console.log(`[Tools] Failed to parse args for ${fnName}:`, e.message);
-        }
-
-        let toolOutput = `Tool "${fnName}" is not available.`;
-        if (toolExecutors[fnName]) {
-          try {
-            toolOutput = await toolExecutors[fnName](args);
-            console.log(`[Tools] ${fnName} executed successfully (${toolOutput.length} chars)`);
-          } catch (err) {
-            toolOutput = `Tool "${fnName}" failed: ${err.message}`;
-            console.log(`[Tools] ${fnName} error:`, err.message);
-          }
-        }
-
-        // Append tool result WITH memory jogger to prevent context washout
-        messages.push({
-          role: "tool",
-          tool_call_id: toolCall.id,
-          content: (typeof toolOutput === "string" ? toolOutput : JSON.stringify(toolOutput)) + memoryJogger,
-        });
-      }
-    }
-
-    // ── Stream the final response ──
-    res.setHeader("Content-Type", "text/event-stream");
-    res.setHeader("Cache-Control", "no-cache");
-    res.setHeader("Connection", "keep-alive");
-    res.flushHeaders();
-
-    let fullResponse = "";
-
-    if (toolsUsed) {
-      // ── Requirement 2: Second Groq call with tool results (streamed) ──
-      const finalStream = await groq.chat.completions.create({
-        model,
-        messages,
-        max_tokens: 2048,
-        temperature: 0.7,
-        stream: true,
-      });
-
-      for await (const chunk of finalStream) {
-        const token = chunk.choices[0]?.delta?.content || "";
-        if (token) {
-          fullResponse += token;
-          res.write(`data: ${JSON.stringify({ token })}\n\n`);
-        }
-      }
-    } else {
-      // No tools — re-call Groq with streaming for proper token-by-token output
-      const directStream = await groq.chat.completions.create({
-        model,
-        messages,
-        max_tokens: 2048,
-        temperature: 0.7,
-        stream: true,
-      });
-
-      for await (const chunk of directStream) {
-        const token = chunk.choices[0]?.delta?.content || "";
-        if (token) {
-          fullResponse += token;
-          res.write(`data: ${JSON.stringify({ token })}\n\n`);
-        }
-      }
-    }
-
-    res.write(
-      `data: ${JSON.stringify({
-        done: true,
-        model,
-        queryType,
-        searchUsed: queryType === "search",
-        toolsUsed,
-      })}\n\n`,
-    );
-    res.end();
+    // ── Standardized JSON Output ──
+    res.json({
+      reply: finalResponseText,
+      modelUsed: modelId,
+      queryType,
+      toolsUsed
+    });
 
     // Save to memory after full response
     try {
       await memory.add(
         [
           { role: "user", content: message },
-          { role: "assistant", content: fullResponse },
+          { role: "assistant", content: finalResponseText },
         ],
         { user_id: userId },
       );
@@ -280,22 +206,12 @@ router.post("/", async (req, res) => {
   } catch (error) {
     console.error("Error:", error.message);
 
-    // Handle Groq strict 429 Rate Limit
-    if (error.status === 429 || (error.message && error.message.includes('429')) || (error.message && error.message.includes('Rate limit reached'))) {
-      let resetTime = "a few minutes";
-      const match = error.message.match(/try again in ([\w\.]+)/);
-      if (match) resetTime = match[1];
-
-      res.status(200); 
-      res.write(`data: ${JSON.stringify({ 
-        error: "rate_limit_exceeded",
-        usage: { remainingRequests: "0", limitRequests: "0", resetRequests: resetTime }
-      })}\n\n`);
-      return res.end();
+    // Map custom rate limits gracefully
+    if (error.status === 429 || (error.message && error.message.includes('429'))) {
+      return res.status(429).json({ error: `Rate limit reached. Please select a different model.` });
     }
 
-    res.write(`data: ${JSON.stringify({ error: error.message })}\n\n`);
-    res.end();
+    res.status(500).json({ error: error.message });
   }
 });
 
