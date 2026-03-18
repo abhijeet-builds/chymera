@@ -86,10 +86,8 @@ router.post("/", async (req, res) => {
     const systemPrompt = `${baseSystemPrompt}\n\n${dynamicContext}`.trim();
     const model = getModel(queryType);
 
-    // ── Requirement 1: Unbreakable system prompt injection ──
     // System prompt is ALWAYS at index 0, guaranteed.
-    // If a PDF is attached, inject it directly into the user's message payload
-    // so the LLM doesn't ignore it as "background context".
+    // Attach PDF directly to User Message so it isn't completely ignored as background filler
     const finalUserMessage = docContextStr 
       ? `[ATTACHED DOCUMENT: ${documentContext.fileName || 'PDF'}]\n${documentContext.chunks.join("\n")}\n\nUser Question: ${message}`
       : message;
@@ -150,6 +148,20 @@ router.post("/", async (req, res) => {
           });
           assistantMessage = retryResponse.choices[0].message;
         }
+      } else if (toolErr.status === 429 || (toolErr.message && toolErr.message.includes('429')) || (toolErr.message && toolErr.message.includes('Rate limit reached'))) {
+        console.log("[Tools] Groq rate limit hit during initial reasoning pass");
+        
+        let resetTime = "a few minutes";
+        const match = toolErr.message.match(/try again in ([\w\.]+)/);
+        if (match) resetTime = match[1];
+
+        res.setHeader("Content-Type", "text/event-stream");
+        res.status(200);
+        res.write(`data: ${JSON.stringify({ 
+          error: "rate_limit_exceeded", 
+          usage: { remainingRequests: "0", limitRequests: "0", resetRequests: resetTime } 
+        })}\n\n`);
+        return res.end();
       } else {
         // Not a tool error — rethrow
         throw toolErr;
@@ -267,6 +279,21 @@ router.post("/", async (req, res) => {
     }
   } catch (error) {
     console.error("Error:", error.message);
+
+    // Handle Groq strict 429 Rate Limit
+    if (error.status === 429 || (error.message && error.message.includes('429')) || (error.message && error.message.includes('Rate limit reached'))) {
+      let resetTime = "a few minutes";
+      const match = error.message.match(/try again in ([\w\.]+)/);
+      if (match) resetTime = match[1];
+
+      res.status(200); 
+      res.write(`data: ${JSON.stringify({ 
+        error: "rate_limit_exceeded",
+        usage: { remainingRequests: "0", limitRequests: "0", resetRequests: resetTime }
+      })}\n\n`);
+      return res.end();
+    }
+
     res.write(`data: ${JSON.stringify({ error: error.message })}\n\n`);
     res.end();
   }
