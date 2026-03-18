@@ -113,7 +113,7 @@ router.post("/", async (req, res) => {
 
     if (modelId.startsWith("gemini")) {
       // ── Google Generative AI (Gemini) Flow ──
-      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY);
       const geminiModel = genAI.getGenerativeModel({ model: modelId, systemInstruction: systemPrompt });
 
       // Transform OpenAI history to Gemini format
