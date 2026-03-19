@@ -13,7 +13,7 @@ const PORT = process.env.PORT || 8080;
 app.use(cors({
   origin: [
     'http://localhost:3000',
-    'https://paraai.netlify.app'
+    'https://chymera.netlify.app'
   ],
   credentials: true,
   methods: ['GET', 'POST'],
@@ -22,9 +22,9 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 // Routes
-app.use('/auth', authRouter);              // public — login / signup
-app.use('/chat', requireAuth, chatRouter); // protected — requires JWT
-app.use('/upload', requireAuth, uploadRouter); // protected — PDF upload
+app.use('/auth', authRouter);              // public â€” login / signup
+app.use('/chat', requireAuth, chatRouter); // protected â€” requires JWT
+app.use('/upload', requireAuth, uploadRouter); // protected â€” PDF upload
 
 // Health check
 app.get('/', (req, res) => {
