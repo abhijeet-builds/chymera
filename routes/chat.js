@@ -96,7 +96,7 @@ router.post("/", async (req, res) => {
         : "",
 
       searchContext
-        ? `\n[LIVE WEB SEARCH RESULTS — use these to answer the user's question. Cite sources by number e.g. "According to [Source 2]..."]\n${searchContext}\n[END OF SEARCH RESULTS]`
+        ? `\n[SEARCH RESULTS — use ONLY these facts. Cite as [1], [2]. Do not add anything not in these results.]\n${searchContext}`
         : "",
 
       !searchContext
