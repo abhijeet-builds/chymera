@@ -241,6 +241,24 @@ router.post("/", async (req, res) => {
               res.write(`data: ${JSON.stringify({ content: delta.content })}\n\n`);
             }
           }
+        } else if (finalResponseText.trim() === "") {
+          // Llama 3 on Groq occasionally fails silently and streams nothing when tools are passed but unused.
+          // Fallback pass without tools.
+          const fallbackStream = await groq.chat.completions.create({
+            model: modelId,
+            messages,
+            max_tokens: 2048,
+            temperature: 0.7,
+            stream: true,
+          });
+
+          for await (const chunk of fallbackStream) {
+            const delta = chunk.choices[0]?.delta || {};
+            if (delta.content) {
+              finalResponseText += delta.content;
+              res.write(`data: ${JSON.stringify({ content: delta.content })}\n\n`);
+            }
+          }
         }
       } catch (groqErr) {
         if (groqErr.status === 429 || (groqErr.message && groqErr.message.includes('429')) || (groqErr.message && groqErr.message.includes('Rate limit reached'))) {
