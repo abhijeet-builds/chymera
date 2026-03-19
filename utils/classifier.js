@@ -3,8 +3,8 @@ function classifyQuery(query) {
 
     if (any(q, ['code', 'bug', 'function', 'debug', 'error',
                  'fix', 'write', 'implement', 'class', 'api',
-                 'syntax', 'compile', 'runtime', 'lint', 'deploy',
-                 'dockerfile', 'regex', 'algorithm', 'script'])) {
+                 'syntax', 'compile', 'runtime', 'regex',
+                 'algorithm', 'script', 'dockerfile', 'lint'])) {
         return 'coding';
     }
 
@@ -14,7 +14,7 @@ function classifyQuery(query) {
         return 'reasoning';
     }
 
-    // Everything else is a factual/general question — use search
+    // All other queries — factual, general, conversational — use search
     return 'search';
 }
 

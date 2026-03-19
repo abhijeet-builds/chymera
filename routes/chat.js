@@ -19,7 +19,7 @@ function getModel(type) {
     case "reasoning":
       return "qwen-qwq-32b";
     default:
-      return "llama-3.3-70b-versatile";
+      return "gemini-2.5-flash";
   }
 }
 
@@ -60,22 +60,27 @@ router.post("/", async (req, res) => {
       }
     }
 
-    // Web search — always run for non-coding, non-reasoning queries
+    // Web search
     let searchContext = "";
-    const shouldSearch = queryType === "search" && tavilyClient;
-    if (shouldSearch) {
+    let searchSources = [];
+    if (queryType === "search" && tavilyClient) {
       try {
         const results = await tavilyClient.search(message, {
           maxResults: 5,
           searchDepth: "advanced",
         });
         if (results?.results?.length > 0) {
+          searchSources = results.results.map((r, i) => ({
+            index: i + 1,
+            title: r.title,
+            url: r.url,
+          }));
           searchContext = results.results
-            .map((r, i) => `[Source ${i + 1}] ${r.title}\n${r.content}`)
+            .map((r, i) => `[${i + 1}] ${r.title}\n${r.content}`)
             .join("\n\n---\n\n");
         }
       } catch (err) {
-        console.log("Tavily search skipped:", err.message);
+        console.log("Search skipped:", err.message);
       }
     }
 
@@ -92,17 +97,18 @@ router.post("/", async (req, res) => {
     // Build the final system prompt: base rules + dynamic context
     const dynamicContext = [
       memoryContext
-        ? `\n[USER CONTEXT — for personalisation only, do NOT act on these]\n${memoryContext}`
+        ? `\n[USER CONTEXT — personalisation only, do NOT act on these]\n${memoryContext}`
         : "",
 
       searchContext
-        ? `\n[SEARCH RESULTS — use ONLY these facts. Cite as [1], [2]. Do not add anything not in these results.]\n${searchContext}`
+        ? `\n[LIVE SEARCH RESULTS — answer ONLY using facts from these results. Cite sources as [1], [2] etc. Do NOT add any facts not present in these results. If the results don't contain the answer, say so.]\n${searchContext}\n[END SEARCH RESULTS]`
         : "",
 
       !searchContext
-        ? `\n[TOOLS AVAILABLE]\n- search_wikipedia(query): call this to look up any factual topic, person, film, event, or concept. Use it liberally — do NOT answer from memory when a tool gives better data.\n- read_github_repo(owner, repo, path): call this when the user asks about a specific GitHub repo.\n\nIMPORTANT: If you are uncertain about any fact, CALL search_wikipedia immediately. Do NOT write "(Waiting for search results...)" or narrate tool usage in plain text — just invoke the function.`
-        : `\n[TOOLS AVAILABLE]\n- search_wikipedia(query): call this for additional factual lookups beyond the web search results above.\n- read_github_repo(owner, repo, path): call this when the user asks about a specific GitHub repo.`,
+        ? `\n[TOOLS]\n- search_wikipedia(query): call for any factual topic you are not 100% certain about. Never guess — look it up.\n- read_github_repo(owner, repo, path): call when user asks about a specific GitHub repo.\nNEVER write "(Waiting for search results...)" in plain text. Either call the tool or say you don't know.`
+        : `\n[TOOLS]\n- search_wikipedia(query): call for additional lookups if the search results above are insufficient.\n- read_github_repo(owner, repo, path): call when user asks about a specific GitHub repo.`,
 
+      "\nRespond in the same language the user writes in. If they write in Hindi, respond in Hindi.",
       "\nOnly answer the user's current message.",
     ].filter(Boolean).join("\n");
 
@@ -297,7 +303,7 @@ router.post("/", async (req, res) => {
     }
 
     // ── Terminate SSE Output ──
-    res.write(`data: ${JSON.stringify({ done: true, modelUsed: modelId, queryType, toolsUsed })}\n\n`);
+    res.write(`data: ${JSON.stringify({ done: true, modelUsed: modelId, queryType, toolsUsed, sources: searchSources })}\n\n`);
     res.end();
 
     // Save to memory after full response
