@@ -7,18 +7,21 @@ const { processDocument } = require('../utils/documentProcessor');
  */
 async function handlePdfUpload(req, res) {
   try {
-    if (!req.file) {
+    const { pdfBase64, fileName } = req.body;
+    if (!pdfBase64) {
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
-    if (req.file.mimetype !== 'application/pdf') {
-      return res.status(400).json({ error: 'Only PDF files are supported' });
+    const fileBuffer = Buffer.from(pdfBase64, 'base64');
+    
+    if (fileBuffer.byteLength > 20 * 1024 * 1024) {
+      return res.status(400).json({ error: 'File exceeds 20MB limit' });
     }
 
-    const { chunks, pageCount } = await processDocument(req.file.buffer);
+    const { chunks, pageCount } = await processDocument(fileBuffer);
 
     return res.json({
-      fileName: req.file.originalname,
+      fileName: fileName || 'document.pdf',
       pageCount,
       chunkCount: chunks.length,
       chunks,

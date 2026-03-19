@@ -33,7 +33,8 @@ router.post("/", async (req, res) => {
   try { if (process.env.MEM0_API_KEY) memory = new MemoryClient({ apiKey: process.env.MEM0_API_KEY }); } catch (e) {}
 
   try {
-    const { message, userId = "abhijeet", documentContext, modelId = 'llama-3.3-70b-versatile', imageBase64 } = req.body;
+    const { message, documentContexts = [], modelId = 'llama-3.3-70b-versatile', imagesBase64 = [] } = req.body;
+    const userId = req.user?.id || req.user?.email || 'guest';
     const history = Array.isArray(req.body.history)
       ? req.body.history
       : req.body.history
@@ -48,7 +49,7 @@ router.post("/", async (req, res) => {
 
     // Memory recall — skip when analyzing an uploaded document
     let memoryContext = "";
-    if (!documentContext && memory) {
+    if (documentContexts.length === 0 && memory) {
       try {
         const memories = await memory.search(message, { user_id: userId, limit: 3 });
         if (memories.length > 0) {
@@ -73,9 +74,13 @@ router.post("/", async (req, res) => {
     }
 
     // Build document context string from uploaded PDF chunks
-    let docContextStr = "";
-    if (documentContext && Array.isArray(documentContext.chunks) && documentContext.chunks.length > 0) {
-      docContextStr = `\nDocument context from "${documentContext.fileName || 'uploaded PDF'}":\n${documentContext.chunks.join("\n---\n")}`;
+    let docContextStr = '';
+    if (documentContexts.length > 0) {
+      for (const doc of documentContexts) {
+        if (doc && Array.isArray(doc.chunks)) {
+          docContextStr += `\nDocument context from "${doc.fileName || 'uploaded PDF'}":\n${doc.chunks.join('\n---\n')}\n\n`;
+        }
+      }
     }
 
     // Build the final system prompt: base rules + dynamic context
@@ -94,8 +99,8 @@ router.post("/", async (req, res) => {
 
     // System prompt is ALWAYS at index 0, guaranteed.
     // Attach PDF directly to User Message so it isn't completely ignored as background filler
-    const finalUserMessage = docContextStr 
-      ? `[ATTACHED DOCUMENT: ${documentContext.fileName || 'PDF'}]\n${documentContext.chunks.join("\n")}\n\nUser Question: ${message}`
+    const finalUserMessage = docContextStr
+      ? `[ATTACHED DOCUMENTS]\n${docContextStr}\nUser Question: ${message}`
       : message;
 
     const messages = [
@@ -140,18 +145,15 @@ router.post("/", async (req, res) => {
       const chat = geminiModel.startChat({ history: geminiHistory });
       
       let userMessageParts = [];
-      if (imageBase64) {
-        try {
-          const [mimeInfo, base64Data] = imageBase64.split(",");
-          const mimeType = mimeInfo.replace("data:", "").replace(";base64", "");
-          userMessageParts.push({
-            inlineData: {
-              data: base64Data,
-              mimeType: mimeType
-            }
-          });
-        } catch (e) {
-          console.error("Error parsing Base64 Image:", e.message);
+      if (Array.isArray(imagesBase64) && imagesBase64.length > 0) {
+        for (const b64 of imagesBase64) {
+          try {
+            const [mimeInfo, base64Data] = b64.split(',');
+            const mimeType = mimeInfo.replace('data:', '').replace(';base64', '');
+            userMessageParts.push({ inlineData: { data: base64Data, mimeType } });
+          } catch (e) {
+            console.error('Error parsing base64 image:', e.message);
+          }
         }
       }
       userMessageParts.push({ text: finalUserMessage });
@@ -277,16 +279,16 @@ router.post("/", async (req, res) => {
     if (memory) {
       try {
         await memory.add(
-        [
-          { role: "user", content: finalUserMessage },
-          { role: "assistant", content: finalResponseText },
-        ],
-        { user_id: userId },
-      );
-    } catch (err) {
-      console.log("Memory save skipped:", err.message);
+          [
+            { role: 'user', content: finalUserMessage },
+            { role: 'assistant', content: finalResponseText },
+          ],
+          { user_id: userId }
+        );
+      } catch (err) {
+        console.log('Memory save skipped:', err.message);
+      }
     }
-  } // Close if (memory) block
 
   } catch (error) {
     console.error("Error:", error.message);
@@ -339,6 +341,12 @@ router.post("/title", async (req, res) => {
 
 router.post("/generate-file", async (req, res) => {
   try {
+    let groq;
+    try {
+      if (process.env.GROQ_API_KEY) groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+    } catch (e) {}
+    if (!groq) return res.status(500).json({ error: 'Groq not configured' });
+
     const { prompt, fileType, fileName } = req.body;
 
     const response = await groq.chat.completions.create({
