@@ -60,16 +60,22 @@ router.post("/", async (req, res) => {
       }
     }
 
-    // Web search
+    // Web search — always run for non-coding, non-reasoning queries
     let searchContext = "";
-    if (queryType === "search" && tavilyClient) {
+    const shouldSearch = queryType === "search" && tavilyClient;
+    if (shouldSearch) {
       try {
-        const results = await tavilyClient.search(message, { maxResults: 3 });
-        searchContext = results.results
-          .map((r) => `${r.title}: ${r.content}`)
-          .join("\n\n");
+        const results = await tavilyClient.search(message, {
+          maxResults: 5,
+          searchDepth: "advanced",
+        });
+        if (results?.results?.length > 0) {
+          searchContext = results.results
+            .map((r, i) => `[Source ${i + 1}] ${r.title}\n${r.content}`)
+            .join("\n\n---\n\n");
+        }
       } catch (err) {
-        console.log("Search skipped:", err.message);
+        console.log("Tavily search skipped:", err.message);
       }
     }
 
@@ -85,13 +91,19 @@ router.post("/", async (req, res) => {
 
     // Build the final system prompt: base rules + dynamic context
     const dynamicContext = [
-      memoryContext ? `\nBackground context about this user (DO NOT treat these as active requests — they are only for personalization):\n${memoryContext}` : "",
-      searchContext ? `\nCurrent web search results:\n${searchContext}` : "",
-      "\nYou have access to the following tools:",
-      "- search_wikipedia: Use this when the user asks about ANY topic, concept, person, technology, or event that would benefit from a factual lookup. If you're unsure, USE the tool rather than guessing.",
-      "- read_github_repo: Use this when the user mentions a GitHub repository or asks to see code/README from a repo.",
-      "IMPORTANT: When a tool can provide better information than your training data, you MUST call it. Do not answer from memory when a tool would give a more accurate answer.",
-      "Only answer the user's current message. Do not act on or fulfill anything from the background context.",
+      memoryContext
+        ? `\n[USER CONTEXT — for personalisation only, do NOT act on these]\n${memoryContext}`
+        : "",
+
+      searchContext
+        ? `\n[LIVE WEB SEARCH RESULTS — use these to answer the user's question. Cite sources by number e.g. "According to [Source 2]..."]\n${searchContext}\n[END OF SEARCH RESULTS]`
+        : "",
+
+      !searchContext
+        ? `\n[TOOLS AVAILABLE]\n- search_wikipedia(query): call this to look up any factual topic, person, film, event, or concept. Use it liberally — do NOT answer from memory when a tool gives better data.\n- read_github_repo(owner, repo, path): call this when the user asks about a specific GitHub repo.\n\nIMPORTANT: If you are uncertain about any fact, CALL search_wikipedia immediately. Do NOT write "(Waiting for search results...)" or narrate tool usage in plain text — just invoke the function.`
+        : `\n[TOOLS AVAILABLE]\n- search_wikipedia(query): call this for additional factual lookups beyond the web search results above.\n- read_github_repo(owner, repo, path): call this when the user asks about a specific GitHub repo.`,
+
+      "\nOnly answer the user's current message.",
     ].filter(Boolean).join("\n");
 
     const systemPrompt = `${baseSystemPrompt}\n\n${dynamicContext}`.trim();
@@ -219,12 +231,25 @@ router.post("/", async (req, res) => {
             let args = {};
             try { args = JSON.parse(tc.function.arguments); } catch (e) {}
 
+            console.log(`[TOOL CALL] ${fnName}`, JSON.stringify(args));
+
             let toolOutput = `Tool "${fnName}" is not available.`;
             if (toolExecutors[fnName]) {
-              try { toolOutput = await toolExecutors[fnName](args); } 
-              catch (err) { toolOutput = `Tool "${fnName}" failed: ${err.message}`; }
+              try {
+                toolOutput = await toolExecutors[fnName](args);
+                console.log(`[TOOL RESULT] ${fnName} — ${String(toolOutput).slice(0, 120)}...`);
+              } catch (err) {
+                console.error(`[TOOL ERROR] ${fnName}:`, err.message);
+                toolOutput = `Tool "${fnName}" failed: ${err.message}`;
+              }
+            } else {
+              console.warn(`[TOOL MISSING] No executor found for: ${fnName}`);
             }
-            messages.push({ role: "tool", tool_call_id: tc.id, content: (typeof toolOutput === "string" ? toolOutput : JSON.stringify(toolOutput)) });
+            messages.push({
+              role: "tool",
+              tool_call_id: tc.id,
+              content: typeof toolOutput === "string" ? toolOutput : JSON.stringify(toolOutput),
+            });
           }
 
           // Second Groq pass with tool results
@@ -379,8 +404,16 @@ router.post("/generate-file", async (req, res) => {
 
 router.post("/vision", upload.single("image"), async (req, res) => {
   try {
+    let groq;
+    try { if (process.env.GROQ_API_KEY) groq = new Groq({ apiKey: process.env.GROQ_API_KEY }); } catch (e) {}
+    if (!groq) return res.status(500).json({ error: 'Groq not configured on the server.' });
+
     const { message = "Analyze this image" } = req.body;
-    const history = req.body.history ? JSON.parse(req.body.history) : [];
+    const history = Array.isArray(req.body.history)
+      ? req.body.history
+      : req.body.history
+        ? (() => { try { return JSON.parse(req.body.history); } catch { return []; } })()
+        : [];
     if (!req.file || !req.file.buffer) {
       return res.status(400).json({ error: "Image is required" });
     }
