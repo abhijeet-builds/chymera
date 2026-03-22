@@ -9,6 +9,39 @@ const { MemoryClient } = require("mem0ai");
 const { classifyQuery } = require("../utils/classifier");
 const { toolsConfig, toolExecutors } = require("../utils/tools");
 
+// ── API Key Rotation ──
+// Reads all numbered keys from env, falls back to unnumbered key
+function getKeyPool(prefix) {
+  const keys = [];
+  for (let i = 1; i <= 10; i++) {
+    const k = process.env[`${prefix}_${i}`];
+    if (k) keys.push(k);
+  }
+  // also accept the plain key as a fallback (GROQ_API_KEY, GEMINI_API_KEY)
+  if (process.env[prefix]) keys.push(process.env[prefix]);
+  return [...new Set(keys)].filter(Boolean);
+}
+
+const groqKeys   = getKeyPool('GROQ_API_KEY');
+// const geminiKeys = getKeyPool('GEMINI_API_KEY');
+const geminiKeys = getKeyPool('GOOGLE_GENERATIVE_AI_API_KEY');
+let groqIdx   = 0;
+let geminiIdx = 0;
+
+function nextGroqKey() {
+  if (!groqKeys.length) return null;
+  const key = groqKeys[groqIdx % groqKeys.length];
+  groqIdx++;
+  return key;
+}
+
+function nextGeminiKey() {
+  if (!geminiKeys.length) return null;
+  const key = geminiKeys[geminiIdx % geminiKeys.length];
+  geminiIdx++;
+  return key;
+}
+
 const upload = multer();
 
 // Model selection based on task
@@ -24,11 +57,12 @@ function getModel(type) {
 }
 
 router.post("/", async (req, res) => {
-  console.log("Checking Env:", { hasGroq: !!process.env.GROQ_API_KEY, nodeEnv: process.env.NODE_ENV });
+  // console.log("Checking Env:", { hasGroq: !!process.env.GROQ_API_KEY, nodeEnv: process.env.NODE_ENV });
   
   // Lazy Initialization of Clients
   let groq, tavilyClient, memory;
-  try { if (process.env.GROQ_API_KEY) groq = new Groq({ apiKey: process.env.GROQ_API_KEY }); } catch (e) {}
+  const groqKey = nextGroqKey();
+  try { if (groqKey) groq = new Groq({ apiKey: groqKey }); } catch (e) {}
   try { if (process.env.TAVILY_API_KEY) tavilyClient = tavily({ apiKey: process.env.TAVILY_API_KEY }); } catch (e) {}
   try { if (process.env.MEM0_API_KEY) memory = new MemoryClient({ apiKey: process.env.MEM0_API_KEY }); } catch (e) {}
 
@@ -146,7 +180,8 @@ router.post("/", async (req, res) => {
 
     if (modelId.startsWith("gemini")) {
       // ── Google Generative AI (Gemini) Flow ──
-      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY);
+      const geminiKey = nextGeminiKey() || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+      const genAI = new GoogleGenerativeAI(geminiKey);
       const geminiModel = genAI.getGenerativeModel({ model: modelId, systemInstruction: systemPrompt });
 
       // Transform OpenAI history to Gemini format
@@ -185,10 +220,33 @@ router.post("/", async (req, res) => {
         }
       } catch (geminiErr) {
         if (geminiErr.status === 429 || (geminiErr.message && geminiErr.message.includes('429'))) {
-          res.write(`data: ${JSON.stringify({ error: "Rate limit reached for " + modelId, done: true })}\n\n`);
-          return res.end();
+          // Try remaining Gemini keys before giving up
+          let retried = false;
+          for (let attempt = 0; attempt < geminiKeys.length - 1; attempt++) {
+            try {
+              const fallbackKey = nextGeminiKey();
+              const fallbackAI = new GoogleGenerativeAI(fallbackKey);
+              const fallbackModel = fallbackAI.getGenerativeModel({ model: modelId, systemInstruction: systemPrompt });
+              const fallbackChat = fallbackModel.startChat({ history: geminiHistory });
+              const retryStream = await fallbackChat.sendMessageStream(userMessageParts);
+              for await (const chunk of retryStream.stream) {
+                const chunkText = chunk.text();
+                finalResponseText += chunkText;
+                res.write(`data: ${JSON.stringify({ content: chunkText })}\n\n`);
+              }
+              retried = true;
+              break;
+            } catch (retryErr) {
+              if (retryErr.status !== 429 && !(retryErr.message && retryErr.message.includes('429'))) throw retryErr;
+            }
+          }
+          if (!retried) {
+            res.write(`data: ${JSON.stringify({ error: "All Gemini keys rate limited. Try again in a minute.", done: true })}\n\n`);
+            return res.end();
+          }
+        } else {
+          throw geminiErr;
         }
-        throw geminiErr;
       }
     } else {
       // ── Groq Flow (Llama/Qwen) with Tools streaming ──
@@ -295,10 +353,35 @@ router.post("/", async (req, res) => {
         }
       } catch (groqErr) {
         if (groqErr.status === 429 || (groqErr.message && groqErr.message.includes('429')) || (groqErr.message && groqErr.message.includes('Rate limit reached'))) {
-          res.write(`data: ${JSON.stringify({ error: "Rate limit reached for " + modelId, done: true })}\n\n`);
-          return res.end();
+          // Try remaining Groq keys before giving up
+          let retried = false;
+          for (let attempt = 0; attempt < groqKeys.length - 1; attempt++) {
+            try {
+              const fallbackGroq = new Groq({ apiKey: nextGroqKey() });
+              const retryStream = await fallbackGroq.chat.completions.create({
+                model: modelId, messages, tools: toolsConfig,
+                tool_choice: "auto", max_tokens: 2048, temperature: 0.7, stream: true,
+              });
+              for await (const chunk of retryStream) {
+                const delta = chunk.choices[0]?.delta || {};
+                if (delta.content) {
+                  finalResponseText += delta.content;
+                  res.write(`data: ${JSON.stringify({ content: delta.content })}\n\n`);
+                }
+              }
+              retried = true;
+              break;
+            } catch (retryErr) {
+              if (retryErr.status !== 429 && !(retryErr.message && retryErr.message.includes('429')) && !(retryErr.message && retryErr.message.includes('Rate limit reached'))) throw retryErr;
+            }
+          }
+          if (!retried) {
+            res.write(`data: ${JSON.stringify({ error: "All Groq keys rate limited. Try again in a minute.", done: true })}\n\n`);
+            return res.end();
+          }
+        } else {
+          throw groqErr;
         }
-        throw groqErr;
       }
     }
 
@@ -343,7 +426,7 @@ router.post("/title", async (req, res) => {
     const { message } = req.body;
     
     let groq;
-    try { if (process.env.GROQ_API_KEY) groq = new Groq({ apiKey: process.env.GROQ_API_KEY }); } catch (e) {}
+    try { const titleKey = nextGroqKey(); if (titleKey) groq = new Groq({ apiKey: titleKey }); } catch (e) {}
     if (!groq) return res.status(500).json({ error: "Groq API isn't configured on the server." });
 
     const response = await groq.chat.completions.create({
@@ -374,7 +457,7 @@ router.post("/generate-file", async (req, res) => {
   try {
     let groq;
     try {
-      if (process.env.GROQ_API_KEY) groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+      const gfKey = nextGroqKey(); if (gfKey) groq = new Groq({ apiKey: gfKey });
     } catch (e) {}
     if (!groq) return res.status(500).json({ error: 'Groq not configured' });
 
@@ -411,7 +494,7 @@ router.post("/generate-file", async (req, res) => {
 router.post("/vision", upload.single("image"), async (req, res) => {
   try {
     let groq;
-    try { if (process.env.GROQ_API_KEY) groq = new Groq({ apiKey: process.env.GROQ_API_KEY }); } catch (e) {}
+    try { const visionKey = nextGroqKey(); if (visionKey) groq = new Groq({ apiKey: visionKey }); } catch (e) {}
     if (!groq) return res.status(500).json({ error: 'Groq not configured on the server.' });
 
     const { message = "Analyze this image" } = req.body;
