@@ -33,11 +33,32 @@ function classifyQuery(query) {
     'can you help', 'help me',
   ];
 
-  if (len <= 5 && chitchatPhrases.some(p => q.includes(p))) {
+  const cleanQ = q.replace(/[.,!?]/g, '');
+  const isChitchat = len <= 5 && chitchatPhrases.some(p => 
+    new RegExp(`\\b${p}\\b`, 'i').test(cleanQ) || cleanQ === p
+  );
+
+  if (isChitchat) {
+    if (any(q, ['code', 'bug', 'react', 'python', 'sql'])) return 'coding';
     return 'chitchat';
   }
 
-  // ── 2. CODING ──
+  // ── 2. REASONING ──
+  // Math, logic, analysis, comparisons
+  if (any(q, [
+    'calculate', 'solve', 'math', 'equation',
+    'proof', 'formula', 'compute', 'derive',
+    'analyze', 'analyse', 'evaluate',
+    'compare', 'difference between', 'similarities between',
+    'pros and cons', 'tradeoffs', 'trade-offs', 'advantages',
+    'which is better', 'which should i choose', 'which one',
+    'step by step', 'explain why', 'reason for', 'why does',
+    'logic', 'proof that', 'is it true that',
+  ])) {
+    return 'reasoning';
+  }
+
+  // ── 3. CODING ──
   // Programming, debugging, dev questions
   if (any(q, [
     'code', 'bug', 'error', 'function', 'debug',
@@ -57,21 +78,6 @@ function classifyQuery(query) {
     'how to use', 'how to connect', 'how to deploy',
   ])) {
     return 'coding';
-  }
-
-  // ── 3. REASONING ──
-  // Math, logic, analysis, comparisons
-  if (any(q, [
-    'calculate', 'solve', 'math', 'equation',
-    'proof', 'formula', 'compute', 'derive',
-    'analyze', 'analyse', 'evaluate',
-    'compare', 'difference between', 'similarities between',
-    'pros and cons', 'tradeoffs', 'trade-offs', 'advantages',
-    'which is better', 'which should i choose', 'which one',
-    'step by step', 'explain why', 'reason for', 'why does',
-    'logic', 'proof that', 'is it true that',
-  ])) {
-    return 'reasoning';
   }
 
   // ── 4. CREATIVE ──
@@ -133,7 +139,7 @@ function classifyQuery(query) {
 
   // ── 6. FACTUAL ──
   // Stable facts, definitions, history — use Wikipedia tool, not web search
-  if (len >= 4 && any(q, [
+  if (len >= 3 && any(q, [
     'what is', 'what are', 'what was', 'what were',
     'who is', 'who was', 'who are', 'who were',
     'tell me about', 'explain', 'definition of', 'define',

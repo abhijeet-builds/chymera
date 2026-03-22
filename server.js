@@ -40,9 +40,13 @@ app.get('/', (req, res) => {
 });
 
 // Start server
-app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
-    console.log(`Health check: http://localhost:${PORT}`);
-    console.log(`Chat endpoint: http://localhost:${PORT}/chat`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+      console.log(`Server running on port ${PORT}`);
+      console.log(`Health check: http://localhost:${PORT}`);
+      console.log(`Chat endpoint: http://localhost:${PORT}/chat`);
+  });
+}
+
+module.exports = app;
 
