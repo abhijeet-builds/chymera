@@ -47,12 +47,13 @@ const upload = multer();
 // Model selection based on task
 function getModel(type) {
   switch (type) {
-    case "coding":
-      return "llama-3.3-70b-versatile";
-    case "reasoning":
-      return "qwen-qwq-32b";
-    default:
-      return "gemini-2.5-flash";
+    case 'coding':    return 'llama-3.3-70b-versatile';
+    case 'reasoning': return 'qwen-qwq-32b';
+    case 'chitchat':  return 'llama-3.3-70b-versatile';
+    case 'creative':  return 'gemini-2.5-flash';
+    case 'search':    return 'llama-3.3-70b-versatile';
+    case 'factual':   return 'llama-3.3-70b-versatile';
+    default:          return 'gemini-2.5-flash';
   }
 }
 
@@ -83,7 +84,7 @@ router.post("/", async (req, res) => {
 
     // Memory recall — skip when analyzing an uploaded document
     let memoryContext = "";
-    if (documentContexts.length === 0 && memory) {
+    if (queryType !== 'chitchat' && documentContexts.length === 0 && memory) {
       try {
         const memories = await memory.search(message, { user_id: userId, limit: 3 });
         if (memories.length > 0) {
@@ -138,9 +139,11 @@ router.post("/", async (req, res) => {
         ? `\n[LIVE SEARCH RESULTS — answer ONLY using facts from these results. Cite sources as [1], [2] etc. Do NOT add any facts not present in these results. If the results don't contain the answer, say so.]\n${searchContext}\n[END SEARCH RESULTS]`
         : "",
 
-      !searchContext
-        ? `\n[TOOLS]\n- search_wikipedia(query): call for any factual topic you are not 100% certain about. Never guess — look it up.\n- read_github_repo(owner, repo, path): call when user asks about a specific GitHub repo.\nNEVER write "(Waiting for search results...)" in plain text. Either call the tool or say you don't know.`
-        : `\n[TOOLS]\n- search_wikipedia(query): call for additional lookups if the search results above are insufficient.\n- read_github_repo(owner, repo, path): call when user asks about a specific GitHub repo.`,
+      queryType === 'factual'
+        ? `\n[TOOLS]\n- search_wikipedia(query): The user is asking a factual question. You MUST call search_wikipedia to look up the answer. Never guess — always look it up first.\n- read_github_repo(owner, repo, path): call when user asks about a specific GitHub repo.`
+        : queryType === 'chitchat' || queryType === 'creative'
+        ? ''
+        : `\n[TOOLS]\n- search_wikipedia(query): call for any factual topic you are not 100% certain about. Never guess — look it up.\n- read_github_repo(owner, repo, path): call when user asks about a specific GitHub repo.\nNEVER write "(Waiting for search results...)" in plain text. Either call the tool or say you don't know.`,
 
       "\nRespond in the same language the user writes in. If they write in Hindi, respond in Hindi.",
       "\nOnly answer the user's current message.",
@@ -251,13 +254,14 @@ router.post("/", async (req, res) => {
     } else {
       // ── Groq Flow (Llama/Qwen) with Tools streaming ──
       try {
+        const skipTools = queryType === 'chitchat' || queryType === 'creative';
         const stream = await groq.chat.completions.create({
           model: modelId,
           messages,
-          tools: toolsConfig,
-          tool_choice: "auto",
-          max_tokens: 2048,
-          temperature: 0.7,
+          tools: skipTools ? undefined : toolsConfig,
+          tool_choice: skipTools ? undefined : 'auto',
+          max_tokens: queryType === 'chitchat' ? 300 : 2048,
+          temperature: queryType === 'creative' ? 0.9 : 0.7,
           stream: true,
         });
         
