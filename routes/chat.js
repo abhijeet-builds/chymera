@@ -248,9 +248,11 @@ router.post('/transcribe', upload.single('audio'), async (req, res) => {
 
     const groq = new Groq({ apiKey: groqKey });
 
-    // Groq SDK needs a File object with a name
-    const file = new File(
-      [req.file.buffer],
+    // Groq SDK needs a File object with a name, but Node.js doesn't natively have this
+    // We use the groq-sdk/uploads helper to convert the buffer instead
+    const { toFile } = require('groq-sdk/uploads');
+    const file = await toFile(
+      req.file.buffer,
       'audio.webm',
       { type: req.file.mimetype || 'audio/webm' }
     );
