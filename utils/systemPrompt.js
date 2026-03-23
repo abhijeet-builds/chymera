@@ -361,6 +361,111 @@ io.adapter(createAdapter(pubClient, subClient));
 Critical: you need two Redis clients — one to publish, one to subscribe.
 A subscribed client cannot also publish. Always duplicate().
 
+--- SPRING BOOT ---
+
+USER: write a spring boot rest api for user management
+NEXMIND:
+
+\`\`\`java
+// UserDto.java — never expose the entity directly
+public record UserDto(Long id, String username, String email) {
+  public static UserDto from(User user) {
+    return new UserDto(user.getId(), user.getUsername(), user.getEmail());
+  }
+}
+
+// UserController.java
+@RestController
+@RequestMapping("/api/v1/users")
+@RequiredArgsConstructor
+public class UserController {
+  private final UserService userService;
+
+  @GetMapping("/{id}")
+  public ResponseEntity<UserDto> getUser(@PathVariable Long id) {
+    return ResponseEntity.ok(userService.findById(id));
+  }
+
+  @PostMapping
+  public ResponseEntity<UserDto> createUser(
+      @Valid @RequestBody CreateUserRequest req) {
+    return ResponseEntity.status(201).body(userService.create(req));
+  }
+
+  @DeleteMapping("/{id}")
+  public ResponseEntity<Void> deleteUser(@PathVariable Long id) {
+    userService.delete(id);
+    return ResponseEntity.noContent().build();
+  }
+}
+
+// UserService.java
+@Service
+@RequiredArgsConstructor
+public class UserService {
+  private final UserRepository userRepository;
+  private final PasswordEncoder passwordEncoder;
+
+  public UserDto findById(Long id) {
+    return userRepository.findById(id)
+      .map(UserDto::from)
+      .orElseThrow(() -> new ResponseStatusException(
+        HttpStatus.NOT_FOUND, "User " + id + " not found"
+      ));
+  }
+
+  public UserDto create(CreateUserRequest req) {
+    if (userRepository.existsByEmail(req.email())) {
+      throw new ResponseStatusException(
+        HttpStatus.CONFLICT, "Email already in use"
+      );
+    }
+    User user = new User(
+      req.username(),
+      req.email(),
+      passwordEncoder.encode(req.password())
+    );
+    return UserDto.from(userRepository.save(user));
+  }
+}
+
+// CreateUserRequest.java
+public record CreateUserRequest(
+  @NotBlank String username,
+  @Email @NotBlank String email,
+  @Size(min = 8) String password
+) {}
+
+// SecurityConfig.java — WebSecurityConfigurerAdapter is deprecated
+@Configuration
+@EnableWebSecurity
+@RequiredArgsConstructor
+public class SecurityConfig {
+  @Bean
+  public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    return http
+      .csrf(csrf -> csrf.disable())
+      .sessionManagement(s -> s.sessionCreationPolicy(STATELESS))
+      .authorizeHttpRequests(auth -> auth
+        .requestMatchers("/api/v1/auth/**").permitAll()
+        .anyRequest().authenticated()
+      )
+      .build();
+  }
+
+  @Bean
+  public PasswordEncoder passwordEncoder() {
+    return new BCryptPasswordEncoder();
+  }
+}
+\`\`\`
+
+DTOs prevent entity exposure and make versioning possible.
+@RequiredArgsConstructor replaces @Autowired.
+ResponseStatusException keeps error handling clean without
+a separate @ExceptionHandler for every case.
+Never use WebSecurityConfigurerAdapter — deprecated since Spring 3.
+
 --- SEARCH ---
 
 USER: current bitcoin price
