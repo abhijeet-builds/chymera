@@ -237,5 +237,37 @@ Be technically precise. Never just describe visually.`,
     });
   }
 });
+router.post('/transcribe', upload.single('audio'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No audio provided' });
+    }
+
+    const groqKey = nextGroqKey();
+    if (!groqKey) return res.status(500).json({ error: 'Groq not configured' });
+
+    const groq = new Groq({ apiKey: groqKey });
+
+    // Groq SDK needs a File object with a name
+    const file = new File(
+      [req.file.buffer],
+      'audio.webm',
+      { type: req.file.mimetype || 'audio/webm' }
+    );
+
+    const transcription = await groq.audio.transcriptions.create({
+      file,
+      model: 'whisper-large-v3-turbo', // fastest Whisper on Groq
+      response_format: 'json',
+      language: 'en',
+    });
+
+    return res.json({ transcript: transcription.text?.trim() || '' });
+
+  } catch (err) {
+    console.error('Transcribe error:', err.message);
+    return res.status(500).json({ error: err.message });
+  }
+});
 
 module.exports = router;
