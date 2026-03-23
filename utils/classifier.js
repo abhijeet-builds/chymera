@@ -39,8 +39,9 @@ function classifyQuery(query) {
   ];
 
   const cleanQ = q.replace(/[.,!?]/g, '');
+  const escapeRegExp = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const isChitchat = len <= 5 && chitchatPhrases.some(p =>
-    new RegExp(`\\b${p}\\b`, 'i').test(cleanQ) || cleanQ === p
+    new RegExp(`\\b${escapeRegExp(p)}\\b`, 'i').test(cleanQ) || cleanQ === p
   );
 
   if (isChitchat) {
