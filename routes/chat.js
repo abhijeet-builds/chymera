@@ -246,23 +246,32 @@ router.post('/transcribe', upload.single('audio'), async (req, res) => {
     const groqKey = nextGroqKey();
     if (!groqKey) return res.status(500).json({ error: 'Groq not configured' });
 
-    const groq = new Groq({ apiKey: groqKey });
-
-    // Groq SDK needs a File object with a name, but Node.js doesn't natively have this
-    // We use the groq-sdk/uploads helper to convert the buffer instead
-    const { toFile } = require('groq-sdk/uploads');
-    const file = await toFile(
-      req.file.buffer,
-      'audio.webm',
-      { type: req.file.mimetype || 'audio/webm' }
-    );
-
-    const transcription = await groq.audio.transcriptions.create({
-      file,
-      model: 'whisper-large-v3-turbo', // fastest Whisper on Groq
-      response_format: 'json',
-      language: 'en',
+    // The currently installed groq-sdk lacks the .audio endpoint method.
+    // Instead of forcing an npm update, we bypass it with standard fetch/FormData.
+    const formData = new FormData();
+    const audioBlob = new Blob([req.file.buffer], { 
+      type: req.file.mimetype || 'audio/webm' 
     });
+    
+    formData.append('file', audioBlob, 'audio.webm');
+    formData.append('model', 'whisper-large-v3-turbo');
+    formData.append('response_format', 'json');
+    formData.append('language', 'en');
+
+    const groqRes = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${groqKey}`
+      },
+      body: formData
+    });
+
+    if (!groqRes.ok) {
+      const errText = await groqRes.text();
+      throw new Error(`Groq API error: ${errText}`);
+    }
+
+    const transcription = await groqRes.json();
 
     return res.json({ transcript: transcription.text?.trim() || '' });
 
