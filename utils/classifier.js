@@ -178,7 +178,11 @@ function classifyQuery(query) {
 }
 
 function any(text, keywords) {
-  return keywords.some(k => text.includes(k));
+  const cleanText = text.replace(/[.,!?]/g, '');
+  return keywords.some(k => {
+    const escapedKeyword = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`\\b${escapedKeyword}\\b`, 'i').test(cleanText);
+  });
 }
 
 module.exports = { classifyQuery };
