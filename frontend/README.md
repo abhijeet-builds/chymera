@@ -1,6 +1,6 @@
 # Chymera — AI Assistant Platform
 
-> A production-grade, full-stack AI assistant with real-time streaming, live web search, persistent memory, vision, document understanding, voice input, and smart multi-model routing. Built with React + Node.js, deployed on Railway and Vercel.
+> A production-grade, full-stack AI assistant with real-time streaming, live web search, persistent memory, vision, document understanding, voice input, and smart multi-model routing. Built with React + Node.js, deployed on Railway, Netlify, and Vercel.
 
 **Frontend:** [chymera.netlify.app](https://chymera.netlify.app)
 **Backend:** Deployed on Railway
@@ -149,62 +149,47 @@ GET /health/keys shows real-time status of all keys
 
 ```bash
 # Backend tests with coverage
-cd my-ai-assistant && npm test
+cd ../backend && npm test
 
 # Frontend tests
-cd chymera && npm test
+npm test -- --watchAll=false
 ```
 
-Coverage threshold enforced at 70% branches, 80% functions and lines.
+Backend coverage thresholds are enforced at 70% branches and 80% functions, lines, and statements.
 
 ### Infrastructure
 
 | Technology | Purpose |
 |---|---|
-| Railway | Backend hosting, auto-deploy on push |
-| Vercel | Frontend hosting, CDN, CI/CD |
+| Railway | Backend hosting |
+| Netlify | Frontend hosting and functions |
+| Vercel | Optional frontend hosting |
 | Supabase | Auth + PostgreSQL database |
-| GitHub | Version control, CI/CD trigger |
+| GitHub | Version control |
 
 ---
 
-## Project Structure
+## Monorepo Structure
 
 ```
-my-ai-assistant/                     Chymera/
+frontend/
+├── public/
+├── src/
+├── netlify/functions/
+├── package.json
+├── netlify.toml
+└── vercel.json
+
+backend/
 ├── lib/
-│   └── aiCore.js          ← KeyPool, model routing, streaming logic
 ├── middleware/
-│   └── auth.middleware.js ← Supabase JWT verification
 ├── routes/
-│   ├── auth.routes.js     ← signup, login, /me
-│   ├── chat.js            ← chat, vision, title, transcribe, generate-file
-│   └── upload.routes.js   ← PDF upload
 ├── utils/
-│   ├── classifier.js      ← 7-type query classifier
-│   ├── documentProcessor.js
-│   ├── systemPrompt.js    ← AI identity, rules, few-shot examples
-│   └── tools.js           ← Wikipedia + GitHub tool definitions
-└── server.js
-
-                             ├── public/
-                             │   └── streamWorker.js  ← Web Worker for background streaming
-                             ├── src/
-                             │   ├── components/
-                             │   │   ├── ChatArea.jsx     ← smart scroll, scroll-to-bottom btn
-                             │   │   ├── InputBar.jsx     ← voice, stop btn, file gen, slash cmds
-                             │   │   ├── Message.jsx      ← regenerate, edit, copy, sources
-                             │   │   ├── Sidebar.jsx      ← collapsible, search, key rotation UI
-                             │   │   ├── ArtifactViewer.jsx
-                             │   │   ├── FileGenerator.jsx
-                             │   │   └── landing/         ← AuthCard, ChatDemo, Capabilities
-                             │   ├── context/
-                             │   │   ├── AuthContext.jsx  ← Supabase session management
-                             │   │   └── ChatContext.jsx  ← sessions, streaming, retry, edit
-                             │   └── utils/
-                             │       └── api.js
-                             └── vercel.json
+├── server.js
+└── package.json
 ```
+
+The frontend and backend each have their own `package.json`, lockfile, tests, and runtime configuration. See the repository root README for monorepo setup and deployment instructions.
 
 ---
 
@@ -212,24 +197,19 @@ my-ai-assistant/                     Chymera/
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 22.x (see the repository root README)
 - Free accounts: Groq, Tavily, Mem0, Supabase, Google AI Studio
 
-### 1. Clone and install
+### 1. Install
 
 ```bash
-# Backend
-git clone https://github.com/abhijeet-builds/my-ai-assistant.git
-cd my-ai-assistant && npm install
-
-# Frontend
-git clone https://github.com/abhijeet-builds/chymera.git
-cd chymera && npm install
+cd backend && npm ci
+cd ../frontend && npm ci
 ```
 
 ### 2. Configure environment variables
 
-**Backend `.env`:**
+**Backend `backend/.env` (see `backend/.env.example`):**
 ```env
 PORT=8080
 
@@ -247,9 +227,10 @@ MEM0_API_KEY=m0_your_key
 # Supabase
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_ANON_KEY=your_anon_key
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
 ```
 
-**Frontend `.env.local` (see `.env.example`):**
+**Frontend `frontend/.env.local` (see `frontend/.env.example`):**
 ```env
 REACT_APP_API_URL=http://localhost:8080
 REACT_APP_SUPABASE_URL=https://your-project.supabase.co
@@ -259,18 +240,19 @@ REACT_APP_SUPABASE_ANON_KEY=your_anon_key
 ### 3. Run locally
 
 ```bash
-# Backend (port 8080)
-npm run dev
-
-# Backend tests
-npm test
-
-# Frontend (port 3000)
-npm start
-
-# Frontend tests
-npm test
+# Backend (port 8080), from the repository root
+cd backend && npm start
 ```
+
+In another terminal:
+
+```bash
+# Frontend (port 3000), from the repository root
+cd frontend
+npm start
+```
+
+Run the backend tests from `backend/` and frontend tests from `frontend/`.
 
 ---
 
